@@ -1,0 +1,30 @@
+# JuiceFS CSI driver on the k3s cluster:
+#   - juicefs-csi-driver  JuiceFS CSI driver + juicefs-sc StorageClass
+#
+# Prerequisites:
+#   1. helmfile apply -f ../storage/helmfile.yaml   (cloudnative-pg + rustfs)
+#   2. kubectl apply -f ../../manifests/juicefs-meta-credentials.yaml -f ../../manifests/juicefs-meta.yaml
+#
+#   helmfile diff
+#   helmfile apply
+
+environments:
+  default:
+    values:
+      - ../backend.yaml
+
+---
+repositories:
+  - name: juicefs
+    url: https://juicedata.github.io/charts/
+
+releases:
+  - name: juicefs-csi-driver
+    namespace: kube-system
+    chart: juicefs/juicefs-csi-driver
+    version: 0.33.3
+    # rustfs: JuiceFS's S3 backend (when backend.yaml points at it). The
+    # bucket needs no manual step: `juicefs format`, run by the driver for the
+    # first volume, creates it if it does not exist.
+    values:
+      - values/juicefs-csi-driver.yaml.gotmpl

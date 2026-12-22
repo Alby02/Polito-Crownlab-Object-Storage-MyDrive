@@ -1,3 +1,4 @@
 # Filled-in secrets (copied from *.example.yaml)
 zerofs-credentials.yaml
 juicefs-guest-credentials.yaml
+juicefs-meta-credentials.yaml

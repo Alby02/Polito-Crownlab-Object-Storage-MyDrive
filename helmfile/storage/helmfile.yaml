@@ -1,0 +1,38 @@
+# Storage layer on the k3s cluster:
+#   - cloudnative-pg  CloudNativePG operator (needed before applying manifests/juicefs-meta*.yaml)
+#   - rustfs          distributed S3 object storage (3 pods x 1 local-path drive)
+#
+#   cp ../backend.example.yaml ../backend.yaml   # then fill in the passwords + keys
+#   helmfile diff
+#   helmfile apply
+
+environments:
+  default:
+    values:
+      - ../backend.yaml
+
+---
+repositories:
+  - name: cnpg
+    url: https://cloudnative-pg.github.io/charts
+  - name: rustfs
+    url: https://charts.rustfs.com
+
+releases:
+  - name: cloudnative-pg
+    namespace: cnpg-system
+    chart: cnpg/cloudnative-pg
+    version: 0.29.1
+    # Wait for the operator to be ready: its webhook must answer before the
+    # juicefs-meta Cluster manifest can be applied.
+    wait: true
+
+  - name: rustfs
+    namespace: rustfs
+    chart: rustfs/rustfs
+    version: 1.0.6
+    # Wait for all 3 pods to be Ready before installing what depends on it.
+    wait: true
+    timeout: 600
+    values:
+      - values/rustfs.yaml.gotmpl

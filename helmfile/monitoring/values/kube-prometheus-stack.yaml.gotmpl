@@ -1,0 +1,70 @@
+# Values for prometheus-community/kube-prometheus-stack.
+# The Grafana password comes from ../../backend.yaml (see backend.example.yaml).
+
+# Only used to look at benchmarks: nobody receives alerts.
+alertmanager:
+  enabled: false
+
+# k3s runs these inside its own process, listening on localhost only: their
+# targets would always be down.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeEtcd:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    # Same as cAdvisor's own refresh interval (and the chart's cAdvisorInterval):
+    # scraping container metrics more often returns the same samples again.
+    scrapeInterval: 10s
+    retention: 7d
+    retentionSize: 4GB
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 2Gi
+    # Keep the results of past runs when the pod restarts.
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 5Gi
+
+grafana:
+  # Only read when Grafana's database is first created: afterwards change the
+  # password in Grafana.
+  adminPassword: {{ .Values.grafana.adminPassword | quote }}
+
+  # Service-account tokens and the phase annotations written by benchmark.py
+  # are in Grafana's database.
+  persistence:
+    enabled: true
+    storageClassName: local-path
+    size: 1Gi
+  # The volume is ReadWriteOnce: stop the old pod before starting the new one.
+  deploymentStrategy:
+    type: Recreate
+
+  dashboardProviders:
+    mydrive.yaml:
+      apiVersion: 1
+      providers:
+        - name: mydrive
+          folder: My Drive
+          type: file
+          options:
+            path: /var/lib/grafana/dashboards/mydrive
+  dashboards:
+    mydrive:
+      mydrive-benchmarks:
+        json: |
+{{ readFile "../dashboards/mydrive-benchmarks.json" | indent 10 }}

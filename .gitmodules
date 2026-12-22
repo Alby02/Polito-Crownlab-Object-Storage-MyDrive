@@ -1,3 +1,4 @@
 [submodule "benchmarks"]
 	path = benchmarks
 	url = git@github.com:matteominin/s3-filesystem-benchmarks.git
+	branch = mydrive

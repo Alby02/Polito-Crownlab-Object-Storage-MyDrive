@@ -88,6 +88,9 @@ spec:
   runStrategy: Always
   template:
     metadata:
+      annotations:
+        # KubeVirt blocks live migration with bridge unless this is present
+        kubevirt.io/allow-pod-bridge-network-live-migration: "true"
       labels:
         kubevirt.io/domain: vm-juicefs-guest
     spec:
@@ -109,12 +112,14 @@ spec:
                 bus: virtio
               name: credentials
               serial: jfscreds
-          # Masquerade (NAT behind the pod IP): required for live migration.
+          # Bridge: the guest gets the pod IP, so VMs reach each other at the
+          # address shown by `ip addr`. Live migration needs the annotation
+          # above, and the guest must renew DHCP afterwards (KNOWLEDGE.md, 2).
           # The guest gets the pod's DNS settings, so it resolves cluster
           # Service names.
           interfaces:
             - name: default
-              masquerade: {}
+              bridge: {}
         machine:
           type: q35
         resources:

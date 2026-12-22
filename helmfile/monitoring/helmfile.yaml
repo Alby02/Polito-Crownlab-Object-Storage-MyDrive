@@ -1,0 +1,28 @@
+# Monitoring on the k3s cluster:
+#   - monitoring  kube-prometheus-stack: Prometheus, Grafana, node-exporter and
+#                 kube-state-metrics, plus the "My Drive benchmarks" dashboard
+#
+#   grafana.adminPassword must be set in ../backend.yaml (see backend.example.yaml)
+#   helmfile diff
+#   helmfile apply
+#
+# Grafana (user admin):
+#   kubectl -n monitoring port-forward svc/monitoring-grafana 8080:80
+#   http://localhost:8080/d/mydrive-benchmarks
+# From pods and VMs: http://monitoring-grafana.monitoring.svc.cluster.local
+
+environments:
+  default:
+    values:
+      - ../backend.yaml
+
+---
+releases:
+  - name: monitoring
+    namespace: monitoring
+    chart: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
+    version: 96.9.3
+    wait: true
+    timeout: 600
+    values:
+      - values/kube-prometheus-stack.yaml.gotmpl

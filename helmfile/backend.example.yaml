@@ -2,7 +2,8 @@
 juicefs:
   name: juicefs                              # filesystem name (prefix inside the bucket)
   meta:
-    # Password of the "juicefs" PostgreSQL user (juicefs-meta cluster).
+    # Password of the "juicefs" PostgreSQL user (must match
+    # juicefs-meta-credentials in manifests/juicefs-meta-credentials.yaml).
     # Alphanumeric only (it goes into the metaurl unescaped), e.g.:
     #   openssl rand -hex 24
     password: <password>
@@ -13,18 +14,14 @@ juicefs:
   accessKey: <access-key>
   secretKey: <secret-key>
 
-# Second JuiceFS filesystem, mounted by the JuiceFS client itself inside VMs
-# and sidecars (vm-juicefs-guest, pod-juicefs-sidecar), not by the CSI driver.
-# Only its database password is set here (it creates the "juicefs_guest" role);
-# the client settings go in manifests/juicefs-guest-credentials.yaml.
-juicefsGuest:
-  meta:
-    # Alphanumeric only, like juicefs.meta.password, e.g.: openssl rand -hex 24
-    password: <password>
-
 rustfs:
   # Root credentials of the in-cluster RustFS (also its console login), e.g.:
   #   openssl rand -hex 10   /   openssl rand -hex 24
   accessKey: <access-key>
   secretKey: <secret-key>
   driveSize: 10Gi                            # per drive, 1 drive per node
+
+grafana:
+  # Password of the Grafana "admin" user, e.g.:
+  #   openssl rand -hex 16
+  adminPassword: <password>

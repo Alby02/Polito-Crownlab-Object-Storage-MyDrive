@@ -115,6 +115,86 @@ Each VM Template must explicitly enable `mountMyDriveVolume`. Enabled VMs receiv
 
 Sources: [My Drive access mode][storage-forge] and [VM attachment construction][vm-forge].
 
+### 1.8 VM networking
+
+This section refers to [CrownLabs commit `a8e1ada`](https://github.com/netgroup-polito/CrownLabs/commit/a8e1adaa6297da7eaea67f8d39c1fd1cd5b18364), inspected on 17 December 2026.
+
+**Binding.** The instance operator connects every VM to the default pod network with KubeVirt's `bridge` binding. This is hardcoded, with no Template option to change it. The guest receives the pod's own IP through DHCP, without NAT inside the pod.
+
+**Live migration.** KubeVirt blocks it by default for this binding. The operator defines the annotation that allows it (see section 2.2) but does not apply it to VMs.
+
+**CNI.** The infrastructure documentation still describes Calico v3.16, but it has not been updated since November 2021. More recent sources point to Cilium: [issue #1224](https://github.com/netgroup-polito/CrownLabs/issues/1224) describes a Cilium LB-IPAM problem in the CrownLabs deployment, and [PR #1225](https://github.com/netgroup-polito/CrownLabs/pull/1225) (merged on 12 November 2026) made Cilium LB-IPAM the default for public exposure. The repository does not contain the main cluster's Cilium configuration, so its version, routing mode, and MTU are unknown.
+
+**Isolation.** The default network policies allow traffic between workloads in the same Tenant namespace and from authorized namespaces. VMs of different Tenants cannot reach each other.
+
+Sources: [VM network construction][vm-forge-net], [Tenant network policies][tenant-forge], and [Calico documentation][calico-doc].
+
+## 2. VM networking in this project
+
+### 2.1 Choice of binding
+
+VMs must be able to reach each other directly: a user reads a VM's address with `ip addr` and pings it from another VM. The VMs in `manifests/` therefore use `bridge`, like CrownLabs, plus the annotation that allows live migration (one exception below).
+
+| | `bridge` | `masquerade` | `passtBinding` |
+| --- | --- | --- | --- |
+| **Address shown in the guest** | Pod IP | Private IP, the same in every VM | Pod IP |
+| **Who answers a ping to the VM** | The guest | The guest, through NAT | Expected: the pod, not the guest |
+| **Traffic supported** | IP traffic the CNI allows | Traffic that works through NAT | TCP, UDP, and ping only |
+| **Live migration** | Only with the annotation | Yes | Yes |
+| **Network after migration, if the pod IP changes** | Expected to be down until the guest renews DHCP | Works through the new pod IP | Works through the new pod IP, but the guest shows the old one |
+| **Status** | Stable | Stable | Beta since KubeVirt v1.8.0; its `PasstBinding` feature gate is on by default (checked in v1.9.1 and v1.10.0); needs 250 Mi more memory per VM |
+
+**Exception:** `vm-9p-sidecar-mount` uses `passtBinding`. With `bridge`, the pod gives its IP to the guest, but the sidecar in that pod needs it for its own 9P connection. Passt leaves the IP on the pod and also shows it in the guest. Only the ports listed on the interface (SSH, TCP 22) are forwarded to the guest: other VMs cannot reach any other port until it is added to the list. This setup has not been tested on the cluster yet.
+
+Live migration of this VM is untested, but no check in KubeVirt v1.10.0 or libvirt is known to block it. KubeVirt's own VirtioFS volumes migrate using the same kind of external `virtiofsd` socket, and the sidecar's `virtiofsd` (1.13) supports migration. Files that are renamed, replaced, or deleted during the migration are a risk, because `virtiofsd` finds open files again by path.
+
+### 2.2 Live migration annotation
+
+The annotation belongs on the VM's template, because KubeVirt reads it from the VMI:
+
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        kubevirt.io/allow-pod-bridge-network-live-migration: "true"
+    spec:
+      domain:
+        devices:
+          interfaces:
+            - name: default
+              bridge: {}
+      networks:
+        - name: default
+          pod: {}
+```
+
+- It requires KubeVirt v1.0.0 or later and no feature gate. Prefer v1.9.0 or later, which fixes a DHCP failure when a guest reboots after a migration.
+- Only its presence is checked: `"false"` also enables migration. Remove it to disable migration.
+- Existing VMs need a restart to pick it up.
+- `permitBridgeInterfaceOnPodNetwork` must not be `false` in the KubeVirt resource.
+- Other migration requirements still apply, such as `ReadWriteMany` for PVCs.
+
+### 2.3 Limits after a migration
+
+The annotation removes KubeVirt's check; it does not preserve the network. It was introduced for CNIs that support migrating bridged VMs. Neither Flannel, used by our test cluster, nor a standard Cilium installation is expected to keep the pod IP.
+
+After a migration, the guest is therefore expected to keep the old IP and lose connectivity, including NFS, 9P, and JuiceFS mounts made inside the guest. To recover, open `virtctl console <vm>` (SSH is unavailable) and restart the interface so that it requests the new address:
+
+```bash
+sudo nmcli device down <interface> && sudo nmcli device up <interface>
+```
+
+**This behaviour has not been tested yet**, on either Flannel or Cilium. To test it:
+
+```bash
+kubectl get vmi -o wide     # current IPs
+kubectl get vmi <vm> -o jsonpath='{.status.conditions[?(@.type=="LiveMigratable")]}'
+virtctl migrate <vm>        # while pinging <vm> from another VM
+```
+
+References: [KubeVirt interfaces and networks](https://kubevirt.io/user-guide/network/interfaces_and_networks/), [live migration limitations](https://kubevirt.io/user-guide/compute/live_migration/#limitations), and [the PR that introduced the annotation](https://github.com/kubevirt/kubevirt/pull/9193).
+
 
 [storage-doc]: https://github.com/netgroup-polito/CrownLabs/blob/ce16db0be390f1245f8e0db599310c43a8c6bf1d/infrastructure/storage-provisioning/README.md
 [nfs-sc]: https://github.com/netgroup-polito/CrownLabs/blob/ce16db0be390f1245f8e0db599310c43a8c6bf1d/infrastructure/storage-provisioning/nfs-manifests/storageclass.yaml
@@ -127,3 +207,6 @@ Sources: [My Drive access mode][storage-forge] and [VM attachment construction][
 [cloudinit]: https://github.com/netgroup-polito/CrownLabs/blob/ce16db0be390f1245f8e0db599310c43a8c6bf1d/operators/pkg/forge/cloudinit.go
 [frontend-create]: https://github.com/netgroup-polito/CrownLabs/blob/ce16db0be390f1245f8e0db599310c43a8c6bf1d/frontend/src/graphql-components/mutation/createInstance.mutation.graphql
 [frontend-mydrive]: https://github.com/netgroup-polito/CrownLabs/blob/ce16db0be390f1245f8e0db599310c43a8c6bf1d/frontend/src/components/activePage/DriveView/useMydrive.ts
+[vm-forge-net]: https://github.com/netgroup-polito/CrownLabs/blob/a8e1adaa6297da7eaea67f8d39c1fd1cd5b18364/operators/pkg/forge/virtualmachines.go#L105-L117
+[tenant-forge]: https://github.com/netgroup-polito/CrownLabs/blob/a8e1adaa6297da7eaea67f8d39c1fd1cd5b18364/operators/pkg/forge/tenant.go#L103-L141
+[calico-doc]: https://github.com/netgroup-polito/CrownLabs/blob/a8e1adaa6297da7eaea67f8d39c1fd1cd5b18364/infrastructure/kubernetes-networking/README.md

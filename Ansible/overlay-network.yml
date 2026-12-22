@@ -1,14 +1,13 @@
 ---
-# Point-to-point overlay between the k3s nodes: IP-IP encapsulated in UDP (FOU).
+# Point-to-point IP-IP overlay between the k3s nodes.
 #
 # CrownLabs gives a VM a new IP (almost) every time it restarts, but etcd
 # registers its members by IP. So every node gets a fixed overlay address
 # (`overlay_ip` in the inventory) and k3s runs on top of it (node-ip). Each node
 # has one tunnel per peer, whose remote end is the peer's current VM IP.
 #
-# Plain IP-IP and GRE are dropped between CrownLabs VMs, UDP passes: hence FOU.
-# NetworkManager cannot create FOU tunnels, so they are set up by a script
-# (/usr/local/sbin/overlay-up) run at boot by overlay.service, before k3s.
+# The tunnels are set up by a script (/usr/local/sbin/overlay-up) run at boot
+# by overlay.service, before k3s.
 #
 # When a peer VM restarts with a new IP, overlay-refresh.timer re-runs the
 # script every 30 s on every node, so the tunnels follow it within ~30 s with
@@ -17,9 +16,9 @@
 #
 #   ansible-playbook overlay-network.yml
 #
-# FOU adds no encryption; pod traffic is still encrypted by flannel
+# IP-IP adds no encryption; pod traffic is still encrypted by flannel
 # (wireguard-native), which runs over the overlay addresses.
-- name: FOU overlay between k3s nodes
+- name: IP-IP overlay between k3s nodes
   hosts: k3s_cluster
   become: true
   gather_facts: false
@@ -33,11 +32,10 @@
       register: overlay_dns
       changed_when: false
 
-    - name: Load the FOU and IP-IP modules at boot
+    - name: Load the IP-IP module at boot
       ansible.builtin.copy:
         dest: /etc/modules-load.d/overlay.conf
         content: |
-          fou
           ipip
         mode: "0644"
 
@@ -54,7 +52,7 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=FOU overlay tunnels between k3s nodes
+          Description=IP-IP overlay tunnels between k3s nodes
           Wants=network-online.target
           After=network-online.target
           # k3s binds to the overlay address (node-ip): bring it up first.
@@ -83,7 +81,7 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Re-point the FOU overlay tunnels at the peers' current IPs
+          Description=Re-point the IP-IP overlay tunnels at the peers' current IPs
           After=overlay.service
 
           [Service]
@@ -98,7 +96,7 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Refresh the FOU overlay tunnels every 30 s
+          Description=Refresh the IP-IP overlay tunnels every 30 s
 
           [Timer]
           OnBootSec=30s

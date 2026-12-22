@@ -1,0 +1,83 @@
+# PostgreSQL cluster (CloudNativePG) used as the JuiceFS metadata engine.
+# Requires the CloudNativePG operator (installed via helmfile/storage) and the
+# credentials Secrets (see juicefs-meta-credentials.example.yaml):
+#
+#   kubectl apply -f manifests/juicefs-meta-credentials.yaml
+#   kubectl apply -f manifests/juicefs-meta.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: juicefs
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: juicefs-meta
+  namespace: juicefs
+spec:
+  instances: 3
+
+  # local-path volumes are bound to the node that created them, so each
+  # instance always comes back on the same node (also after a full restart).
+  # Metadata cannot live on JuiceFS itself: node-local disks, one per instance.
+  storage:
+    storageClass: local-path
+    size: 2Gi
+
+  # One instance per node: losing a node loses at most one copy of the data.
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+
+  # A commit is acknowledged only once at least one standby has it, so a
+  # failover never loses metadata writes (async replication can, and that
+  # corrupts JuiceFS). With 3 instances, one may be down without blocking writes.
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+
+  managed:
+    roles:
+      - name: juicefs
+        ensure: present
+        login: true
+        passwordSecret:
+          name: juicefs-meta-credentials
+      - name: juicefs_guest
+        ensure: present
+        login: true
+        passwordSecret:
+          name: juicefs-guest-meta-credentials
+
+---
+# One database per JuiceFS filesystem, each owned by its own role, so one
+# client's credentials can't touch the other filesystem's metadata.
+# retain: deleting this resource leaves the database and its data in place.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: juicefs
+  namespace: juicefs
+spec:
+  cluster:
+    name: juicefs-meta
+  name: juicefs
+  owner: juicefs
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: juicefs-guest
+  namespace: juicefs
+spec:
+  cluster:
+    name: juicefs-meta
+  name: juicefs_guest
+  owner: juicefs_guest
+  ensure: present
+  databaseReclaimPolicy: retain

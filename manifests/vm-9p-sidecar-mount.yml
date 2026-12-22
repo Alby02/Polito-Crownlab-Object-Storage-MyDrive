@@ -33,17 +33,15 @@ spec:
                 bus: sata
                 readonly: true
               name: cloudinitdisk
-          # Masquerade (NAT behind the pod IP). The guest gets the pod's DNS
-          # settings, so it resolves cluster Service names.
-          # Ports listed on purpose: without a list, masquerade forwards every
-          # incoming packet on the pod IP to the guest, including the replies
-          # of the sidecar's 9P connection (opened before the VM started, so
-          # not matched by the NAT rules). The guest answers them with a TCP
-          # reset and ZeroFS drops the mount. With a list, only these ports
-          # go to the guest; everything else stays in the pod.
+          # Not bridge like the other VMs: bridge gives the pod IP to the guest,
+          # and the sidecar needs it for its own 9P connection.
+          # Passt (userspace; its PasstBinding feature gate is Beta, so on by
+          # default in v1.9.1): the IP stays on the pod and the guest shows it too.
+          # Only the ports listed here are forwarded to the guest; without a
+          # list passt would forward all of them. Outgoing traffic is not limited.
           interfaces:
             - name: default
-              masquerade: {}
+              passtBinding: {}
               ports:
                 - name: ssh
                   port: 22

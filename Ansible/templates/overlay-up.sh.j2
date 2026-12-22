@@ -1,7 +1,7 @@
 #!/bin/bash
 # {{ ansible_managed }}
 #
-# Bring up / update the FOU (IP-IP over UDP) tunnels of this node, one per peer.
+# Bring up / update the IP-IP tunnels of this node, one per peer.
 # Run at boot by overlay.service, every 30 s by overlay-refresh.timer, and by
 # overlay-network.yml.
 #
@@ -12,7 +12,6 @@
 set -uo pipefail
 
 SELF_OVERLAY={{ overlay_ip }}
-FOU_PORT={{ overlay_fou_port }}
 
 # name  dns-name  overlay-ip  last-known-ip
 PEERS="
@@ -21,14 +20,11 @@ PEERS="
 {% endfor %}
 "
 
-modprobe fou
 modprobe ipip
-ip fou show | grep -q "port $FOU_PORT " || ip fou add port "$FOU_PORT" ipproto 4
 
 while read -r name fqdn overlay fallback; do
   [ -z "$name" ] && continue
   dev="ovl-$name"
-  encap=(encap fou encap-sport auto encap-dport "$FOU_PORT")
   remote=$(getent ahostsv4 "$fqdn" | awk 'NR==1{print $1}')
 
   if [ -z "$remote" ]; then
@@ -44,12 +40,12 @@ while read -r name fqdn overlay fallback; do
   fi
 
   if ! ip link show "$dev" &>/dev/null; then
-    ip link add "$dev" type ipip remote "$remote" "${encap[@]}"   # no 'local': our own IP changes too
+    ip link add "$dev" type ipip remote "$remote"   # no 'local': our own IP changes too
     echo "$name: changed, created tunnel to $remote"
   else
     current=$(ip -d link show "$dev" | grep -oP 'peer \K[0-9.]+')
     if [ "$current" != "$remote" ]; then
-      ip link set "$dev" type ipip remote "$remote" "${encap[@]}"
+      ip link set "$dev" type ipip remote "$remote"
       echo "$name: changed, remote $current -> $remote"
     fi
   fi

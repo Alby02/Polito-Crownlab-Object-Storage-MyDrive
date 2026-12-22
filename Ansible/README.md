@@ -24,7 +24,8 @@ ansible.cfg          # defaults: inventory path, local collections dir, SSH mult
 requirements.yml     # Ansible collections to install
 inventory/hosts.yml  # nodes, groups (server/agent), overlay IPs and k3s settings
 ssh-keys.yml         # extra public keys for the nodes (ssh_authorized_keys)
-overlay-network.yml  # FOU tunnels giving every node a fixed overlay IP
+overlay-network.yml  # IP-IP tunnels giving every node a fixed overlay IP
+fetch-kubeconfig.yml # copy the kubeconfig here, pointing at the SSH tunnel
 templates/           # overlay-up script installed by overlay-network.yml
 site.yml             # overlay + install k3s + fetch kubeconfig locally
 ```
@@ -41,6 +42,7 @@ ansible-galaxy collection install -r requirements.yml
 ansible all -m ping                       # check connectivity
 ansible-playbook site.yml                 # install / reconcile the cluster (idempotent)
 ansible-playbook overlay-network.yml      # overlay tunnels + 30 s refresh timer (VM restarts are then handled automatically)
+ansible-playbook fetch-kubeconfig.yml     # only fetch ./kubeconfig.yaml again (e.g. on another machine)
 ansible-playbook k3s.orchestration.reset  # uninstall k3s from all nodes
 ansible-playbook k3s.orchestration.upgrade  # after bumping k3s_version in the inventory
 ```
@@ -66,24 +68,23 @@ KUBECONFIG=$PWD/kubeconfig.yaml kubectl get nodes
 
 - **SELinux** is enforcing on Fedora: k3s runs with `selinux: true` and the
   `k3s-selinux` RPM is installed by the k3s install script.
-- **Flannel uses `wireguard-native`** instead of the default VXLAN: VXLAN traffic
-  between CrownLabs VMs is dropped (pods on different nodes cannot talk), while
-  WireGuard over UDP 51820 works.
+- **Flannel uses `wireguard-native`** (UDP 51820) instead of the default VXLAN: it
+  is simple to configure, uses normal kernel routing over the overlay tunnels, and
+  encrypts pod traffic between nodes.
 - **Use the FQDN `<instance>.<tenant>.svc.crowng`** for node-to-node addressing:
   inside the VMs the short `<instance>.<tenant>` name does not resolve reliably.
-- VM interface MTU is 1340 (1312 on the FOU tunnels); flannel derives the pod
+- VM interface MTU is 1340 (1320 on the IP-IP tunnels, which add 20 bytes); flannel derives the pod
   MTU from the tunnel automatically.
 - **VM IPs change on restart, so k3s runs on an overlay.** etcd registers its
   members by IP, so each node gets a fixed overlay IP (`10.99.0.x`) through
-  point-to-point tunnels (`ovl-<peer>`), and k3s uses it as `node-ip`. Plain
-  IP-IP and GRE are dropped between CrownLabs VMs, so the tunnels are IP-IP
-  over UDP 5555 (FOU), set up by `/usr/local/sbin/overlay-up` from
+  point-to-point tunnels (`ovl-<peer>`), and k3s uses it as `node-ip`. The
+  tunnels are plain IP-IP, set up by `/usr/local/sbin/overlay-up` from
   `overlay.service` at boot, before k3s. At boot each node resolves its peers'
   DNS names, and a peer that restarts later gets a new IP: `overlay-refresh.timer`
   re-runs the script every 30 s, so the tunnels follow it and etcd/flannel
   reconnect on their own within ~30 s. Check it with
   `systemctl list-timers overlay-refresh.timer` / `journalctl -u overlay-refresh`.
-  FOU is unencrypted; pod traffic is still encrypted by flannel's WireGuard.
+  IP-IP is unencrypted; pod traffic is still encrypted by flannel's WireGuard.
 - **Changing a node's role** (agent <-> server): run `k3s.orchestration.reset`
   *before* editing the inventory, since reset picks the uninstall script
   (`k3s-uninstall.sh` vs `k3s-agent-uninstall.sh`) based on the current group.
