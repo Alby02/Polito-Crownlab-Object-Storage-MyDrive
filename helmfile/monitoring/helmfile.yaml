@@ -17,12 +17,20 @@ environments:
       - ../backend.yaml
 
 ---
+repositories:
+  - name: prometheus-community
+    url: https://prometheus-community.github.io/helm-charts
+
 releases:
   - name: monitoring
     namespace: monitoring
-    chart: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
+    chart: prometheus-community/kube-prometheus-stack
     version: 96.9.3
     wait: true
     timeout: 600
+    # `helmfile apply` diffs before installing, and the diff would fail on the
+    # first install: it looks for the CRDs (ServiceMonitor, PrometheusRule...)
+    # that this same chart installs.
+    disableValidationOnInstall: true
     values:
       - values/kube-prometheus-stack.yaml.gotmpl

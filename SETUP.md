@@ -121,7 +121,7 @@ JuiceFS keeps file contents in S3 and metadata in PostgreSQL. This creates a Pos
 ```bash
 kubectl apply -f manifests/juicefs-meta-credentials.yaml
 kubectl apply -f manifests/juicefs-meta.yaml
-kubectl -n juicefs wait cluster.postgresql.cnpg.io/juicefs-meta --for=condition=Ready --timeout=10m
+kubectl -n juicefs get all # make sure everything is running
 kubectl -n juicefs get databases.postgresql.cnpg.io   # both must be applied
 ```
 
