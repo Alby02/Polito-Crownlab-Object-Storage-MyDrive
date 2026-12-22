@@ -1,0 +1,35 @@
+# DittoFS server, managed by the DittoFS operator (installed by helmfile/storage).
+#
+# The operator creates from it:
+#   - pod ditto-server-0
+#   - Service ditto-server-api           management API, TCP 8080
+#   - Service ditto-server-adapter-nfs   NFS, TCP 12049
+#   - Secret with a generated admin password, read by dittofs-setup-job.yaml
+#
+# The /export share does not exist until dittofs-setup-job.yaml has run.
+#
+#   kubectl apply -f manifests/dittofs.yaml
+apiVersion: dittofs.dittofs.com/v1alpha1
+kind: DittoServer
+metadata:
+  name: ditto-server
+  namespace: dittofs
+  labels:
+    app.kubernetes.io/name: dittofs
+spec:
+  image: marmos91c/dittofs:v0.37.0
+  service:
+    type: ClusterIP
+  storage:
+    storageClassName: local-path
+    metadataSize: 5Gi
+    # Journal: data is written here first, then uploaded to S3. Same size as the
+    # ZeroFS cache volume (zerofs-*.yaml).
+    contentSize: 5Gi
+  resources:
+    requests:
+      cpu: "2"
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi

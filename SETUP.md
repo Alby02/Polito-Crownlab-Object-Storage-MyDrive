@@ -82,13 +82,14 @@ cp -n helmfile/backend.example.yaml helmfile/backend.yaml
 cp -n manifests/juicefs-meta-credentials.example.yaml manifests/juicefs-meta-credentials.yaml
 cp -n manifests/juicefs-guest-credentials.example.yaml manifests/juicefs-guest-credentials.yaml
 cp -n manifests/zerofs-credentials.example.yaml manifests/zerofs-credentials.yaml
+cp -n manifests/dittofs-credentials.example.yaml manifests/dittofs-credentials.yaml
 ```
 
 Replace every `<...>` placeholder. Generate each new value with `openssl rand -hex 24`: the JuiceFS passwords must be alphanumeric. Some values must be the same in several places:
 
 | Value | Where it goes |
 | --- | --- |
-| RustFS access key and secret key | `backend.yaml`: `rustfs.accessKey` / `rustfs.secretKey` and `juicefs.accessKey` / `juicefs.secretKey`<br>`zerofs-credentials.yaml`: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`<br>`juicefs-guest-credentials.yaml`: `ACCESS_KEY` / `SECRET_KEY` |
+| RustFS access key and secret key | `backend.yaml`: `rustfs.accessKey` / `rustfs.secretKey` and `juicefs.accessKey` / `juicefs.secretKey`<br>`zerofs-credentials.yaml`: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`<br>`dittofs-credentials.yaml`: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`<br>`juicefs-guest-credentials.yaml`: `ACCESS_KEY` / `SECRET_KEY` |
 | JuiceFS database password | `backend.yaml`: `juicefs.meta.password`<br>`juicefs-meta-credentials.yaml`: password of `juicefs` |
 | JuiceFS guest database password | `juicefs-meta-credentials.yaml`: password of `juicefs_guest`<br>`juicefs-guest-credentials.yaml`: `<password>` inside `META_URL` |
 | JuiceFS guest bucket name | `juicefs-guest-credentials.yaml`: `<bucket>` inside `BUCKET`. Use `juicefs-guest`, created in step 4 |
@@ -99,20 +100,20 @@ Keep a copy of `ZEROFS_PASSWORD`: without it, the data ZeroFS has written cannot
 
 ## 4. Storage layer (helmfile)
 
-Installs the CloudNativePG operator and RustFS, the S3 storage, with one replica per node.
+Installs RustFS, the S3 storage, with one replica per node, and the CloudNativePG and DittoFS operators.
 
 ```bash
 (cd helmfile/storage && helmfile apply)
 kubectl -n rustfs get pods                 # three pods, all Ready
 ```
 
-Two buckets must be created by hand: one for ZeroFS and one for the JuiceFS guest filesystem. Open the RustFS console:
+Three buckets must be created by hand: one each for ZeroFS, DittoFS, and the JuiceFS guest filesystem. Open the RustFS console:
 
 ```bash
 kubectl -n rustfs port-forward svc/rustfs-svc 9000:9000 9001:9001
 ```
 
-Go to <http://localhost:9001>, log in with the RustFS access key and secret key, and create the buckets `zerofs` and `juicefs-guest`. The main JuiceFS bucket (`juicefs`) is created automatically in step 7.
+Go to <http://localhost:9001>, log in with the RustFS access key and secret key, and create the buckets `zerofs`, `dittofs`, and `juicefs-guest`. The main JuiceFS bucket (`juicefs`) is created automatically in step 7.
 
 ## 5. JuiceFS metadata database (manifests)
 
@@ -145,6 +146,8 @@ These are the servers the test pods and VMs connect to.
 | [ganesha-nfs-server.yaml](manifests/ganesha-nfs-server.yaml) | The JuiceFS volume over NFSv4 |
 | [zerofs-9p.yaml](manifests/zerofs-9p.yaml) | ZeroFS over 9P |
 | [zerofs-nfs.yaml](manifests/zerofs-nfs.yaml) | ZeroFS over NFSv3, with files separate from the 9P one |
+| [dittofs.yaml](manifests/dittofs.yaml) | DittoFS over NFSv3 |
+| [dittofs-setup-job.yaml](manifests/dittofs-setup-job.yaml) | One-time Job that creates the DittoFS share |
 
 ```bash
 kubectl apply -f manifests/juicefs-pvc.yaml
@@ -154,9 +157,13 @@ kubectl apply -f manifests/ganesha-nfs-server.yaml
 kubectl apply -f manifests/zerofs-credentials.yaml
 kubectl apply -f manifests/zerofs-9p.yaml -f manifests/zerofs-nfs.yaml
 
+kubectl apply -f manifests/dittofs-credentials.yaml -f manifests/dittofs.yaml
+kubectl apply -f manifests/dittofs-setup-job.yaml
+
 kubectl rollout status deployment/ganesha-server --timeout=5m
 kubectl rollout status deployment/zerofs-9p --timeout=5m
 kubectl rollout status deployment/zerofs-nfs --timeout=5m
+kubectl -n dittofs wait --for=condition=complete job/dittofs-setup --timeout=5m
 ```
 
 The JuiceFS guest filesystem has no server: the client runs inside the test VM or pod itself. Only its credentials are needed now:
@@ -165,7 +172,7 @@ The JuiceFS guest filesystem has no server: the client runs inside the test VM o
 kubectl apply -f manifests/juicefs-guest-credentials.yaml
 ```
 
-If a ZeroFS pod keeps restarting, check that the `zerofs` bucket exists and that the keys match step 3.
+If a ZeroFS pod keeps restarting, check that the `zerofs` bucket exists and that the keys match step 3. If the DittoFS Job does not complete, check that the `dittofs` bucket exists and read its logs: `kubectl -n dittofs logs job/dittofs-setup`.
 
 ## 8. Monitoring (helmfile)
 

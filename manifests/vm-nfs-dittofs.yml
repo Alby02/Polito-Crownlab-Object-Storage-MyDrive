@@ -1,0 +1,86 @@
+# vm-nfs-dittofs: the DittoFS share (manifests/dittofs.yaml) mounted at /mnt/drive over
+# NFSv3. Same VM as vm-nfs-zerofs apart from the mount, so benchmark
+# results are comparable: keep the two in sync.
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  labels:
+    kubevirt.io/os: linux
+  name: vm-nfs-dittofs
+spec:
+  runStrategy: Always
+  template:
+    metadata:
+      annotations:
+        # KubeVirt blocks live migration with bridge unless this is present
+        kubevirt.io/allow-pod-bridge-network-live-migration: "true"
+      labels:
+        kubevirt.io/domain: vm-nfs-dittofs
+    spec:
+      domain:
+        cpu:
+          cores: 2
+        devices:
+          disks:
+            - disk:
+                bus: virtio
+              name: disk0
+            - cdrom:
+                bus: sata
+                readonly: true
+              name: cloudinitdisk
+          # Bridge: the guest gets the pod IP, so VMs reach each other at the
+          # address shown by `ip addr`. Live migration needs the annotation
+          # above, and the guest must renew DHCP afterwards (KNOWLEDGE.md, 2).
+          # The guest gets the pod's DNS settings, so it resolves cluster
+          # Service names.
+          interfaces:
+            - name: default
+              bridge: {}
+        machine:
+          type: q35
+        resources:
+          requests:
+            memory: 2048M
+      networks:
+        - name: default
+          pod: {}
+      volumes:
+        # Root disk: the Fedora Cloud image shipped as a container image,
+        # shared read-only by all VMs on a node. Writes go to a local overlay
+        # and are lost when the VM stops: cloud-init runs again on every boot.
+        # Keep the shared data on /mnt/drive.
+        - name: disk0
+          containerDisk:
+            image: quay.io/containerdisks/fedora:45-1.4
+        - name: cloudinitdisk
+          cloudInitNoCloud:
+            userData: |
+              #cloud-config
+              hostname: vm-nfs-dittofs
+              ssh_pwauth: True
+              disable_root: false
+              ssh_authorized_keys:
+              - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEPlHKVy/e8gzrbWgzpb3om6vvD6a6SxvCF/CGqAxDQB matteominin@MacBook-Pro-3.local
+              - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM0DTfJTuqEhIc1lkSmVrbzhi4fAzc/n2Xe+QRAydMW0 user@DESKTOP-8D9RM1A
+              - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIABl4EEG7Cn8qHdNJeZtJZWcMuuMGmmdWoi4cglyI0nd alberto@DESKTOP-8D9RM1A
+              # mount.nfs helper
+              packages:
+              - nfs-utils
+              # fstab entry added only after the packages are installed (defer):
+              # cloud-init's `mounts` module would write it and run `mount -a`
+              # before nfs-utils is there, and fail without the mount.nfs helper.
+              # DittoFS serves NFSv3 and its mount service on the same port (12049).
+              # hard: on a server restart, I/O waits instead of failing.
+              write_files:
+              - path: /etc/fstab
+                append: true
+                defer: true
+                content: |
+                  ditto-server-adapter-nfs.dittofs.svc.cluster.local:/export /mnt/drive nfs vers=3,nolock,tcp,port=12049,mountport=12049,hard,rsize=1048576,wsize=1048576,_netdev,nofail 0 0
+              # The share does not squash users and its root starts owned by root:
+              # hand it to the fedora user (1000) so it can write.
+              runcmd:
+              - mkdir -p /mnt/drive
+              - mount /mnt/drive
+              - chown 1000:1000 /mnt/drive

@@ -79,7 +79,7 @@
         "type": "custom",
         "multi": true,
         "includeAll": true,
-        "query": "ZeroFS 9P : zerofs-9p-.*, ZeroFS NFS : zerofs-nfs-.*, NFS-Ganesha : ganesha-server-.*, JuiceFS mount pods : juicefs-.*-pvc-.*, JuiceFS metadata : juicefs-meta-.*, RustFS : rustfs-.*, VMs : virt-launcher-.*",
+        "query": "DittoFS : ditto-server-.*, ZeroFS 9P : zerofs-9p-.*, ZeroFS NFS : zerofs-nfs-.*, NFS-Ganesha : ganesha-server-.*, JuiceFS mount pods : juicefs-.*-pvc-.*, JuiceFS metadata : juicefs-meta-.*, RustFS : rustfs-.*, VMs : virt-launcher-.*",
         "current": {
           "selected": true,
           "text": [
@@ -94,6 +94,11 @@
             "text": "All",
             "value": "$__all",
             "selected": true
+          },
+          {
+            "text": "DittoFS",
+            "value": "ditto-server-.*",
+            "selected": false
           },
           {
             "text": "ZeroFS 9P",

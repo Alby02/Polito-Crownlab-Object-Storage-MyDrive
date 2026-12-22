@@ -1,1 +1,3 @@
 backend.yaml
+# Charts cloned from Git (see storage/helmfile.yaml)
+.charts/

@@ -1,6 +1,7 @@
 # Storage layer on the k3s cluster:
 #   - cloudnative-pg  CloudNativePG operator (needed before applying manifests/juicefs-meta*.yaml)
 #   - rustfs          distributed S3 object storage (3 pods x 1 local-path drive)
+#   - dittofs-operator  DittoFS operator (needed before applying manifests/dittofs.yaml)
 #
 #   cp ../backend.example.yaml ../backend.yaml   # then fill in the passwords + keys
 #   helmfile diff
@@ -36,3 +37,26 @@ releases:
     timeout: 600
     values:
       - values/rustfs.yaml.gotmpl
+
+  # The chart is only published in the DittoFS Git repository. The hook clones
+  # that tag once into .charts/ (git-ignored); helmfile's own Git support cannot
+  # clone a tag without the whole history, which is slow. To upgrade,
+  # change the version everywhere below, and in manifests/dittofs.yaml
+  # and manifests/dittofs-setup-job.yaml. Helm does not update CRDs: apply the
+  # new chart's crds/ folder by hand.
+  - name: dittofs-operator
+    namespace: dittofs
+    chart: .charts/dittofs-v0.37.0/k8s/dittofs-operator/chart
+    wait: true
+    hooks:
+      - events: [prepare]
+        showlogs: true
+        command: sh
+        args:
+          - -c
+          - test -d .charts/dittofs-v0.37.0 || git clone -q --depth 1 -b v0.37.0 https://github.com/cubbit/dittofs.git .charts/dittofs-v0.37.0
+    values:
+      - controllerManager:
+          manager:
+            image:
+              tag: v0.37.0   # the chart's default is "latest"

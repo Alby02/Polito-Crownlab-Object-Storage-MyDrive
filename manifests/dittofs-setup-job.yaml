@@ -1,0 +1,78 @@
+# Creates what the DittoFS server needs to export files: the block store (S3),
+# the metadata store and the /export share. The "dittofs" bucket must already
+# exist in RustFS: create it by hand. Safe to run again: it skips what already
+# exists. Needs the dittofs-credentials Secret (see
+# dittofs-credentials.example.yaml) and the server (dittofs.yaml).
+#
+#   kubectl apply -f manifests/dittofs-setup-job.yaml
+#   kubectl -n dittofs wait --for=condition=complete job/dittofs-setup --timeout=5m
+#
+# To run it again: kubectl -n dittofs delete job dittofs-setup, then apply.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dittofs-setup
+  namespace: dittofs
+spec:
+  backoffLimit: 5
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: export
+          image: alpine:3.22
+          envFrom:
+            - secretRef:
+                name: dittofs-credentials
+          env:
+            - name: VERSION   # same as the server image
+              value: 0.37.0
+            - name: API
+              value: http://ditto-server-api.dittofs.svc.cluster.local:8080
+            - name: S3_ENDPOINT
+              value: http://rustfs-svc.rustfs.svc.cluster.local:9000
+            - name: BUCKET
+              value: dittofs
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ditto-server-admin-bootstrap-credentials
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              cd /tmp
+              export HOME=/tmp
+              wget -qO- "https://github.com/cubbit/dittofs/releases/download/v$VERSION/dfsctl_${VERSION}_Linux_x86_64.tar.gz" | tar xz
+
+              n=0
+              until ./dfsctl login --server "$API" --username admin --password "$ADMIN_PASSWORD"; do
+                n=$((n+1)); [ "$n" -lt 24 ] || exit 1
+                echo "API not ready, retrying in 5s"; sleep 5
+              done
+
+              # has <name> <list command...>: is there an entry with that name?
+              has() {
+                name=$1; shift
+                list=$(./dfsctl "$@" -o json)
+                echo "$list" | tr -d ' \n' | grep -qF "\"name\":\"$name\""
+              }
+
+              # allow_private_endpoint: RustFS has a cluster-internal address
+              has s3-content store block list || ./dfsctl store block add \
+                --name s3-content --type s3 --bucket "$BUCKET" \
+                --endpoint "$S3_ENDPOINT" --region us-east-1 \
+                --access-key "$AWS_ACCESS_KEY_ID" --secret-key "$AWS_SECRET_ACCESS_KEY" \
+                --config '{"allow_private_endpoint": true}'
+
+              has benchmark store metadata list || ./dfsctl store metadata add \
+                --name benchmark --type badger --db-path /data/store/metadata
+
+              # squash none: the share's root starts owned by root (0755), and the
+              # VM must be able to hand it to its own user, as with ZeroFS.
+              has /export share list || ./dfsctl share create \
+                --name /export --metadata benchmark --block-store s3-content \
+                --default-permission read-write --squash none
+              echo "DittoFS export ready"
